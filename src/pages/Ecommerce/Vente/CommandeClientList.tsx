@@ -39,7 +39,7 @@ import DeleteModal from "../../../Components/Common/DeleteModal";
 import Loader from "../../../Components/Common/Loader";
 import { toast, ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
-import { calculateDocumentTotals } from "../../../Utils/CalculationEngine";
+import { calculateDocumentTotals, retenueAmount } from "../../../Utils/CalculationEngine";
 import * as Yup from "yup";
 import { useFormik } from "formik";
 import moment from "moment";
@@ -664,8 +664,8 @@ const BonCommandeClientList = () => {
         ? getSafeNumber(selectedBonForPaiement.totalTTCAfterRemise)
         : getSafeNumber(selectedBonForPaiement.totalTTC);
 
-      // Calculate retention from the TOTAL, not from reste à payer
-      retentionMontant = (baseTotal * retentionRate) / 100;
+      // Calculate retention from the TOTAL (a BC has no timbre: its net à payer), not from reste à payer
+      retentionMontant = retenueAmount(baseTotal, retentionRate);
 
       // Validate that the payment amount equals the retention amount
       if (Math.abs(paiementAmount - retentionMontant) > 0.001) {
@@ -840,7 +840,7 @@ const BonCommandeClientList = () => {
         : getSafeNumber(selectedBonForPaiement.totalTTC);
 
       // Calculate retention amount based on selected rate from TOTAL
-      const calculatedRetention = (baseTotal * retentionRate) / 100;
+      const calculatedRetention = retenueAmount(baseTotal, retentionRate);
 
       setRetentionAmount(calculatedRetention);
 
@@ -5900,7 +5900,7 @@ const BonCommandeClientList = () => {
                       <Col md={6}>
                         <div className="mb-3">
                           <Label className="form-label fw-semibold">
-                            Téléphone 1*
+                            Téléphone 1
                           </Label>
                           <PhoneInput
                             value={newClient.telephone1}
@@ -5973,6 +5973,7 @@ const BonCommandeClientList = () => {
                     <Button
                       color="primary"
                       onClick={handleCreateClient}
+                      disabled={!newClient.raison_sociale?.trim()}
                       className="btn-invoice-primary fs-6 px-4"
                     >
                       <i className="ri-user-add-line me-2"></i>

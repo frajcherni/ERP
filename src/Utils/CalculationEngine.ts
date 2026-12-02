@@ -191,6 +191,21 @@ export const remiseLine = (discountAmount: number) => {
 };
 
 /**
+ * Retenue à la source: taux × net à payer — the TTC after remise plus the timbre when the
+ * document has one (a facture), the TTC after remise otherwise — in whole millimes.
+ * 1% of 11 838,000 (11 837 TTC + 1 timbre) = 118,380.
+ */
+export const retenueAmount = (netAPayer: number, taux: unknown): number =>
+  toMillimes(((Number(netAPayer) || 0) * (Number(taux) || 1)) / 100) / 1000;
+
+/** The retenue of a document's règlements: none without a "retenue" one. */
+export const retenueFromNetAPayer = (netAPayer: number, methods: unknown): number => {
+  if (!Array.isArray(methods)) return 0;
+  const pm = methods.find((m: any) => m?.method === "retenue");
+  return pm ? retenueAmount(netAPayer, pm.tauxRetention) : 0;
+};
+
+/**
  * calculateDocumentTotals
  *
  * Central calculation function for Order, Delivery, Invoice, and Counter Sale.
@@ -328,25 +343,19 @@ export const calculateDocumentTotals = (
     sousTotalHTMil = hasRemise ? toMillimes(printedHTAcc) : netHTMil;
   }
 
-  // STEP 4: Retention (WITHHOLDING TAX) — informational only, it is NOT deducted
-  // from the net à payer. Callers computing what is left to collect subtract it themselves.
-  let retentionVal = 0;
-  const pmSource = doc.paymentMethods || doc.methodesReglement || [];
-  if (pmSource && Array.isArray(pmSource)) {
-    const pm = pmSource.find((m: any) => m.method === "retenue");
-    if (pm) {
-      retentionVal = (finalTTCMil / 1000 * (Number(pm.tauxRetention) || 1)) / 100;
-    }
-  }
-
-  // STEP 5: Timbre Fiscal
+  // STEP 4: Timbre Fiscal
   let timbreVal = 0;
   if (hasTimbre && finalTTCMil > 0) {
     timbreVal = 1.0;
   }
 
-  // STEP 6: Net à Payer (retenue à la source is not subtracted)
+  // STEP 5: Net à Payer (retenue à la source is not subtracted)
   const netAPayer = (finalTTCMil + timbreVal * 1000) / 1000;
+
+  // STEP 6: Retention (WITHHOLDING TAX) — taux × the net à payer, timbre included when the
+  // document has one. Informational only, it is NOT deducted from the net à payer: callers
+  // computing what is left to collect subtract it themselves.
+  const retentionVal = retenueFromNetAPayer(netAPayer, doc.paymentMethods || doc.methodesReglement);
 
   return {
     sousTotalHT: sousTotalHTMil / 1000,

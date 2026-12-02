@@ -2718,7 +2718,7 @@ const BonLivraisonList = () => {
                       <Col md={6}>
                         <div className="mb-3">
                           <Label className="form-label fw-semibold">
-                            Téléphone 1*
+                            Téléphone 1
                           </Label>
                           <PhoneInput
                             value={newClient.telephone1}
@@ -2792,7 +2792,7 @@ const BonLivraisonList = () => {
                       color="primary"
                       onClick={handleCreateClient}
                       disabled={
-                        !newClient.raison_sociale || !newClient.telephone1
+                        !newClient.raison_sociale?.trim()
                       }
                       className="btn-invoice-primary fs-6 px-4"
                     >

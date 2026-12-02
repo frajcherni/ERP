@@ -38,7 +38,7 @@ import DeleteModal from "../../../Components/Common/DeleteModal";
 import Loader from "../../../Components/Common/Loader";
 import { toast, ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
-import { calculateDocumentTotals, calculateLineTotals } from "../../../Utils/CalculationEngine";
+import { calculateDocumentTotals, calculateLineTotals, retenueAmount } from "../../../Utils/CalculationEngine";
 import Flatpickr from "react-flatpickr";
 import * as Yup from "yup";
 import { useFormik } from "formik";
@@ -1139,49 +1139,19 @@ const ListFactureClient = () => {
       0
     );
 
-    // Calculate retention - Include all sources
+    // Calculate retention - Include all sources. Taux × the net à payer of the facture
+    // (timbre included).
+    const factureNetAPayer = calculateFactureTotals(facture).netAPayer;
+    const retenueOf = (methods: any[]) =>
+      methods
+        .filter((pm: any) => (pm.method as string) === "retenue")
+        .reduce((sum: number, pm: any) => sum + retenueAmount(factureNetAPayer, pm.tauxRetention), 0);
     const totalRetention =
       facture.montantRetenue ||
-      factureMethods
-        .filter((pm: any) => (pm.method as string) === "retenue")
-        .reduce((sum: number, pm: any) => {
-          const finalTotal =
-            Number(facture.totalTTCAfterRemise) ||
-            Number(facture.totalTTC) ||
-            0;
-          const rate = pm.tauxRetention || 1;
-          return sum + (finalTotal * rate) / 100;
-        }, 0) +
-      bonCommandeMethods
-        .filter((pm: any) => (pm.method as string) === "retenue")
-        .reduce((sum: number, pm: any) => {
-          const finalTotal =
-            Number(facture.totalTTCAfterRemise) ||
-            Number(facture.totalTTC) ||
-            0;
-          const rate = pm.tauxRetention || 1;
-          return sum + (finalTotal * rate) / 100;
-        }, 0) +
-      bonLivraisonMethods
-        .filter((pm: any) => (pm.method as string) === "retenue")
-        .reduce((sum: number, pm: any) => {
-          const finalTotal =
-            Number(facture.totalTTCAfterRemise) ||
-            Number(facture.totalTTC) ||
-            0;
-          const rate = pm.tauxRetention || 1;
-          return sum + (finalTotal * rate) / 100;
-        }, 0) +
-      venteComptoireMethods
-        .filter((pm: any) => (pm.method as string) === "retenue")
-        .reduce((sum: number, pm: any) => {
-          const finalTotal =
-            Number(facture.totalTTCAfterRemise) ||
-            Number(facture.totalTTC) ||
-            0;
-          const rate = pm.tauxRetention || 1;
-          return sum + (finalTotal * rate) / 100;
-        }, 0);
+      retenueOf(factureMethods) +
+      retenueOf(bonCommandeMethods) +
+      retenueOf(bonLivraisonMethods) +
+      retenueOf(venteComptoireMethods);
 
     return {
       totalFactureMethods,
@@ -3117,7 +3087,7 @@ const ListFactureClient = () => {
                       <Col md={6}>
                         <div className="mb-3">
                           <Label className="form-label fw-semibold">
-                            Téléphone 1*
+                            Téléphone 1
                           </Label>
                           <PhoneInput
                             value={newClient.telephone1}
@@ -3191,7 +3161,7 @@ const ListFactureClient = () => {
                       color="primary"
                       onClick={handleCreateClient}
                       disabled={
-                        !newClient.raison_sociale || !newClient.telephone1
+                        !newClient.raison_sociale?.trim()
                       }
                       className="btn-invoice-primary fs-6 px-4"
                     >

@@ -3451,7 +3451,7 @@ const Devis = () => {
                       className="btn btn-primary"
                       onClick={handleCreateClient}
                       disabled={
-                        !newClient.raison_sociale || !newClient.telephone1
+                        !newClient.raison_sociale?.trim()
                       }
                     >
                       <i className="ri-user-add-line me-1"></i>

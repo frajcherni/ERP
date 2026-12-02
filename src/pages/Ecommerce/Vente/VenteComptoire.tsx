@@ -4701,6 +4701,7 @@ const VenteComptoire = () => {
                     <Button
                       color="primary"
                       onClick={handleCreateClient}
+                      disabled={!newClient.raison_sociale?.trim()}
                       className="btn-invoice-primary fs-6 px-4"
                     >
                       <i className="ri-check-line me-2"></i>

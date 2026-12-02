@@ -70,12 +70,10 @@ const getBonCommandeFinalTotal = useCallback((bonCommande: BonCommandeClient): n
       }
     }
     
-    // Apply retention if total > 1000
-    let netAPayer = finalTotal;
-    if (finalTotal > 1000) {
-      const retentionAmount = Math.round(finalTotal * 0.01 * 1000) / 1000;
-      netAPayer = Math.round((finalTotal - retentionAmount) * 1000) / 1000;
-    }
+    // What can still be collected: the BC's own retenue à la source (saved as taux × its
+    // net à payer) is settled by the client's certificate, not by a paiement
+    const retentionAmount = Number(bonCommande.montantRetenue) || 0;
+    const netAPayer = Math.round((finalTotal - retentionAmount) * 1000) / 1000;
     
     // Fix floating point precision - EXACT SAME LOGIC
     const result = Math.round(netAPayer * 1000) / 1000;
@@ -86,7 +84,7 @@ const getBonCommandeFinalTotal = useCallback((bonCommande: BonCommandeClient): n
       remiseType: bonCommande.remiseType,
       finalTotal: finalTotal,
       netAPayer: result,
-      retentionApplied: finalTotal > 1000
+      retentionApplied: retentionAmount > 0
     });
     
     return result;

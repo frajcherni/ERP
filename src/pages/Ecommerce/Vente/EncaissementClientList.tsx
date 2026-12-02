@@ -665,7 +665,7 @@ const EncaissementClientList = () => {
           <Row>
             <Col md={6}>
               <div className="mb-3">
-                <Label className="form-label fw-semibold">Téléphone 1*</Label>
+                <Label className="form-label fw-semibold">Téléphone 1</Label>
                 <PhoneInput
                   value={newClient.telephone1}
                   onChange={(telephone1) => setNewClient({ ...newClient, telephone1 })}
@@ -731,7 +731,7 @@ const EncaissementClientList = () => {
           <Button
             color="primary"
             onClick={handleCreateClient}
-            disabled={!newClient.raison_sociale || !newClient.telephone1}
+            disabled={!newClient.raison_sociale?.trim()}
             className="btn-invoice-primary fs-6 px-4"
           >
             <i className="ri-user-add-line me-2"></i>
