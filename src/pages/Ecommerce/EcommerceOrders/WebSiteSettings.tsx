@@ -50,6 +50,8 @@ const WebsiteArticlesManager = () => {
     const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
     const [loading, setLoading] = useState(true);
     const [searchLoading, setSearchLoading] = useState(false);
+    // New title waiting for the "website only / permanently" answer
+    const [pendingTitle, setPendingTitle] = useState<{ title: string; settings: any } | null>(null);
 
     // Pagination states
     const [currentPage, setCurrentPage] = useState(1);
@@ -216,33 +218,56 @@ const handleOpenSettings = useCallback((article: Article) => {
     setSettingsModal(true);
 }, []);
 
+    const saveSettings = async (articleId: number, settings: any) => {
+        try {
+            // Images are already saved by the images manager.
+            await updateArticleWebsiteSettings(articleId, settings);
+            await fetchData();
+
+            setPendingTitle(null);
+            setSettingsModal(false);
+            toast.success("Paramètres mis à jour avec succès");
+        } catch (err) {
+            toast.error("Échec de la mise à jour des paramètres");
+        }
+    };
+
     // Form validation
 const validation = useFormik({
     enableReinitialize: true,
     initialValues: {
+        title: selectedArticle?.website_designation || selectedArticle?.designation || "",
         is_offre: selectedArticle?.is_offre || false,
         is_top_seller: selectedArticle?.is_top_seller || false,
         is_new_arrival: selectedArticle?.is_new_arrival || false,
         website_description: selectedArticle?.website_description || ""
     },
     validationSchema: Yup.object({
+        title: Yup.string().trim().required("La désignation est requise").max(255, "255 caractères maximum"),
         website_description: Yup.string().max(DESCRIPTION_MAX, `La description ne doit pas dépasser ${DESCRIPTION_MAX} caractères`)
     }),
     onSubmit: async (values) => {
         if (!selectedArticle) return;
 
-        try {
-            // Images are already saved by the images manager.
-            await updateArticleWebsiteSettings(selectedArticle.id, values);
-            await fetchData();
+        const { title, ...settings } = values;
+        const newTitle = title.trim();
+        const shownTitle = selectedArticle.website_designation || selectedArticle.designation;
 
-            setSettingsModal(false);
-            toast.success("Paramètres mis à jour avec succès");
-        } catch (err) {
-            toast.error("Échec de la mise à jour des paramètres");
+        if (newTitle === (shownTitle || "").trim()) {
+            await saveSettings(selectedArticle.id, settings);
+        } else if (newTitle === (selectedArticle.designation || "").trim()) {
+            // Back to the article's own name: just drop the website title
+            await saveSettings(selectedArticle.id, { ...settings, website_designation: "" });
+        } else {
+            setPendingTitle({ title: newTitle, settings });
         }
     }
 });
+
+    const closeSettings = () => {
+        setSettingsModal(false);
+        validation.resetForm(); // forget unsaved edits
+    };
 
     // Columns for website articles table
     const columns = useMemo(
@@ -300,6 +325,20 @@ const validation = useFormik({
                 header: "Désignation",
                 accessorKey: "designation",
                 enableColumnFilter: false,
+                cell: (cell: any) => {
+                    const article = cell.row.original;
+                    return (
+                        <>
+                            {article.designation}
+                            {article.website_designation && (
+                                <small className="d-block text-primary">
+                                    <i className="ri-global-line me-1"></i>
+                                    Sur le site : {article.website_designation}
+                                </small>
+                            )}
+                        </>
+                    );
+                },
             },
             {
                 header: "Prix de vente (TTC)",
@@ -536,8 +575,8 @@ const validation = useFormik({
                 </Row>
 
                 {/* Settings Modal */}
-                <Modal isOpen={settingsModal} toggle={() => setSettingsModal(false)} centered size="lg">
-                    <ModalHeader toggle={() => setSettingsModal(false)}>
+                <Modal isOpen={settingsModal} toggle={closeSettings} centered size="lg">
+                    <ModalHeader toggle={closeSettings}>
                         Paramètres Site Web - {selectedArticle?.designation}
                     </ModalHeader>
                     <Form onSubmit={validation.handleSubmit}>
@@ -553,6 +592,39 @@ const validation = useFormik({
                                         <Col md={6}>
                                             <Label className="form-label fw-semibold">Prix de vente TTC</Label>
                                             <p>{selectedArticle.puv_ttc ? Number(selectedArticle.puv_ttc).toFixed(2) : '0.00'} TND</p>
+                                        </Col>
+                                    </Row>
+
+                                    {/* Title */}
+                                    <Row className="mb-3">
+                                        <Col md={12}>
+                                            <Label for="title" className="form-label fw-semibold">Désignation (titre sur le site web)</Label>
+                                            <Input
+                                                type="text"
+                                                name="title"
+                                                id="title"
+                                                value={validation.values.title}
+                                                onChange={validation.handleChange}
+                                                onBlur={validation.handleBlur}
+                                                invalid={!!(validation.touched.title && validation.errors.title)}
+                                            />
+                                            {validation.touched.title && validation.errors.title ? (
+                                                <FormFeedback type="invalid">{validation.errors.title}</FormFeedback>
+                                            ) : null}
+                                            {selectedArticle.website_designation && (
+                                                <small className="d-block text-muted mt-1">
+                                                    Nom de l'article dans l'ERP : <strong>{selectedArticle.designation}</strong>{" "}
+                                                    <Button
+                                                        type="button"
+                                                        color="link"
+                                                        size="sm"
+                                                        className="p-0 align-baseline"
+                                                        onClick={() => validation.setFieldValue("title", selectedArticle.designation)}
+                                                    >
+                                                        Reprendre ce nom
+                                                    </Button>
+                                                </small>
+                                            )}
                                         </Col>
                                     </Row>
 
@@ -648,7 +720,7 @@ const validation = useFormik({
                             <Button
                                 type="button"
                                 color="light"
-                                onClick={() => setSettingsModal(false)}
+                                onClick={closeSettings}
                             >
                                 Annuler
                             </Button>
@@ -657,6 +729,51 @@ const validation = useFormik({
                             </Button>
                         </div>
                     </Form>
+                </Modal>
+
+                {/* Website only, or rename the article? */}
+                <Modal isOpen={!!pendingTitle} toggle={() => setPendingTitle(null)} centered>
+                    <ModalHeader toggle={() => setPendingTitle(null)}>
+                        Où appliquer la nouvelle désignation ?
+                    </ModalHeader>
+                    <ModalBody>
+                        <p className="mb-3 fw-semibold">« {pendingTitle?.title} »</p>
+                        <div className="d-grid gap-2">
+                            <Button
+                                color="primary"
+                                onClick={() =>
+                                    selectedArticle && pendingTitle &&
+                                    saveSettings(selectedArticle.id, {
+                                        ...pendingTitle.settings,
+                                        website_designation: pendingTitle.title,
+                                    })
+                                }
+                            >
+                                <i className="ri-global-line me-1"></i> Sur le site web uniquement
+                            </Button>
+                            <small className="text-muted mb-2">
+                                L'article garde le nom « {selectedArticle?.designation} » dans l'ERP et sur les documents.
+                            </small>
+                            <Button
+                                color="warning"
+                                onClick={() =>
+                                    selectedArticle && pendingTitle &&
+                                    saveSettings(selectedArticle.id, {
+                                        ...pendingTitle.settings,
+                                        designation: pendingTitle.title,
+                                    })
+                                }
+                            >
+                                <i className="ri-edit-2-line me-1"></i> Modifier l'article définitivement
+                            </Button>
+                            <small className="text-muted mb-2">
+                                Le nom change aussi dans l'ERP (liste des articles, nouveaux documents).
+                            </small>
+                            <Button color="light" onClick={() => setPendingTitle(null)}>
+                                Annuler
+                            </Button>
+                        </div>
+                    </ModalBody>
                 </Modal>
                 <ToastContainer closeButton={false} limit={1} />
             </Container>

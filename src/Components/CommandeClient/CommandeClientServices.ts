@@ -365,7 +365,6 @@ export const fetchVenteComptoirePaginated = async (params: {
 
 export const CreateVenteComptoire = async (bonCommande: Omit<BonCommandeClient, 'id'>): Promise<BonCommandeClient> => {
     try {
-        debugger
         const response = await fetch(`${API_BASE}/VenteComptoire/addVenteComptoire`, {
             method: 'POST',
             headers: {
@@ -374,7 +373,11 @@ export const CreateVenteComptoire = async (bonCommande: Omit<BonCommandeClient, 
             body: JSON.stringify(bonCommande),
         });
         if (!response.ok) {
-            throw new Error('Failed to create client order');
+            const data = await response.json().catch(() => null);
+            throw new Error(
+                [data?.message, data?.error].filter(Boolean).join(' : ') ||
+                'Échec de la création de la vente'
+            );
         }
         return await response.json();
     } catch (error) {

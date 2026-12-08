@@ -77,6 +77,7 @@ export interface Article {
   is_offre?: boolean;
   is_top_seller?: boolean;
   is_new_arrival?: boolean;
+  website_designation?: string | null;
   website_description?: string;
   website_images?: string[];
   website_order?: number;

@@ -130,6 +130,9 @@ const VenteComptoire = () => {
   const [filteredClients, setFilteredClients] = useState<Client[]>([]);
   const [showRemise, setShowRemise] = useState(false);
   const [nextNumeroCommande, setNextNumeroCommande] = useState("");
+  // Blocks a second submit (double click) while a sale is being saved
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [remiseType, setRemiseType] = useState<"percentage" | "fixed">("fixed");
   const [globalRemise, setGlobalRemise] = useState<number>(0);
   const [lockedPercentage, setLockedPercentage] = useState<number | null>(null);
@@ -1337,6 +1340,10 @@ const VenteComptoire = () => {
       return;
     }
 
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+
     try {
       if (isCreatingFacture) {
         await handleFactureSubmit(values);
@@ -1447,7 +1454,12 @@ const VenteComptoire = () => {
         await updateventecomptoire(bonCommande.id, venteData);
         toast.success("Vente modifiée avec succès");
       } else {
-        await CreateVenteComptoire(venteData);
+        const created = await CreateVenteComptoire(venteData);
+        if (created.numeroCommande !== venteData.numeroCommande) {
+          toast.info(
+            `Numéro déjà utilisé : vente enregistrée sous ${created.numeroCommande}`
+          );
+        }
         toast.success("Vente créée avec succès");
       }
 
@@ -1457,6 +1469,9 @@ const VenteComptoire = () => {
     } catch (err) {
       console.error("Erreur sauvegarde:", err);
       toast.error(err instanceof Error ? err.message : "Échec de l'opération");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -1507,6 +1522,7 @@ const VenteComptoire = () => {
       setFocusedIndex(-1);
 
       setModal(false);
+      setNextNumeroCommande(""); // the next sale must fetch a fresh number
       setBonCommande(null);
       setSelectedArticles([]);
       setSelectedClient(null);
@@ -4449,6 +4465,7 @@ const VenteComptoire = () => {
                         type="submit"
                         className="btn-invoice btn-invoice-primary fs-6 px-4"
                         disabled={
+                          saving ||
                           selectedArticles.length === 0 ||
                           !selectedClient ||
                           (isCreatingFacture && !selectedDepot)
