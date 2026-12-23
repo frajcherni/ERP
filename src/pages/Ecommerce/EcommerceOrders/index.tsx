@@ -1505,7 +1505,7 @@ body {
   justify-content: flex-start;
 
   /* 🔧 printer mechanical bias correction + move everything UP a bit */
-  transform: translate(-0.2mm, -1.5mm); /* left + upward shift */
+  transform: translate(-0.2mm, -2.5mm); /* left + upward shift */
 }
 
 /* BARCODE - HAUTEUR AUGMENTÉE POUR UN ASPECT PLUS GRAND */
