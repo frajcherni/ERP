@@ -1467,8 +1467,9 @@ const ArticlesList = () => {
   <title>Small Label</title>
   
  <style>
+ /* Real label: 40 × 20 mm (the old roll was 44 × 22 mm). */
  @page {
-  size: 44mm 22mm;
+  size: 40mm 20mm;
   margin: 0;
 }
 
@@ -1479,20 +1480,29 @@ const ArticlesList = () => {
 
 html,
 body {
-  width: 44mm;
-  height: 22mm;
+  width: 40mm;
+  height: 20mm;
   margin: 0;
   padding: 0;
+  overflow: hidden; /* on both, so the 44 × 22 .sheet box never makes a 2nd page */
 }
 
-/* PAGE CENTERING */
 body {
-  display: flex;
-  justify-content: center; /* horizontal center */
-  align-items: center; /* vertical center */
   font-family: Arial, sans-serif;
   color: black;
   overflow: hidden;
+}
+
+/* The design below is drawn at 44 × 22 mm and scaled to 40 × 20 mm (40 / 44),
+   so the label keeps exactly the look it had on the old roll. */
+.sheet {
+  width: 44mm;
+  height: 22mm;
+  display: flex;
+  justify-content: center; /* horizontal center */
+  align-items: center; /* vertical center */
+  transform: scale(0.90909);
+  transform-origin: 0 0;
 }
 
 /* MAIN CONTAINER */
@@ -1505,7 +1515,7 @@ body {
   justify-content: flex-start;
 
   /* 🔧 printer mechanical bias correction + move everything UP a bit */
-  transform: translate(-0.2mm, -2.5mm); /* left + upward shift */
+  transform: translate(-0.2mm, -1.5mm); /* left + upward shift */
 }
 
 /* BARCODE - HAUTEUR AUGMENTÉE POUR UN ASPECT PLUS GRAND */
@@ -1567,6 +1577,7 @@ body {
   </head>
   
   <body>
+  <div class="sheet">
   <div class="container">
     <div class="barcode"><svg id="barcode"></svg></div>
     <div class="ref"><strong>${(article.reference || "").toUpperCase()}</strong></div>
@@ -1578,6 +1589,7 @@ body {
 
 ${showPrice ? `<div class="price"><strong>PRIX : ${formattedPrice}</strong></div>` : ""}
 </div>
+  </div>
   
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <script>
