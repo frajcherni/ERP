@@ -87,9 +87,11 @@ interface ArticleScanSearchProps {
 
 /**
  * Uses the same server search as the other screens (the scanned barcode or the
- * exact reference comes first). It never picks an article by itself: the user
- * clicks the right one. Its state lives here, so typing or scanning does not
- * re-render the inventaire lines.
+ * exact reference comes first). Nothing is picked while typing. After a scan
+ * (the scanner ends with Enter), an article whose barcode or reference equals
+ * the whole code opens the quantity popup directly, if it is the only one;
+ * otherwise the user clicks the right line. Its state lives here, so typing or
+ * scanning does not re-render the inventaire lines.
  */
 const ArticleScanSearch = memo(function ArticleScanSearch({ inputRef, onPick }: ArticleScanSearchProps) {
     const [query, setQuery] = useState("");
@@ -119,7 +121,12 @@ const ArticleScanSearch = memo(function ArticleScanSearch({ inputRef, onPick }: 
         setFailed(false);
     };
 
-    const runSearch = async (raw: string) => {
+    const pick = (art: Article) => {
+        clear();
+        onPick(art);
+    };
+
+    const runSearch = async (raw: string, fromScan = false) => {
         cancelPending();
         const q = raw.trim();
         if (!q) {
@@ -131,6 +138,19 @@ const ArticleScanSearch = memo(function ArticleScanSearch({ inputRef, onPick }: 
         try {
             const res = await searchArticles({ query: q, page: 1, limit: SEARCH_LIMIT });
             if (request !== lastRequest.current) return; // answer to an older query
+            if (fromScan) {
+                // The whole scanned code is one article's barcode (or its reference,
+                // which labels without a barcode carry): straight to the quantity.
+                const code = q.toLowerCase();
+                const exact = (res.articles || []).filter((art) =>
+                    barcodesOf(art).some((c) => c.toLowerCase() === code) ||
+                    (art.reference || "").trim().toLowerCase() === code
+                );
+                if (exact.length === 1) {
+                    pick(exact[0]);
+                    return;
+                }
+            }
             setResults(res.articles || []);
             setTotal(res.total || 0);
             setFailed(false);
@@ -149,11 +169,6 @@ const ArticleScanSearch = memo(function ArticleScanSearch({ inputRef, onPick }: 
     useEffect(() => () => {
         if (timerRef.current) clearTimeout(timerRef.current);
     }, []);
-
-    const pick = (art: Article) => {
-        clear();
-        onPick(art);
-    };
 
     const searchedLower = searchedFor.toLowerCase();
     const noResult = !searching && !failed && searchedFor !== "" && searchedFor === query.trim() && results.length === 0;
@@ -180,10 +195,11 @@ const ArticleScanSearch = memo(function ArticleScanSearch({ inputRef, onPick }: 
                     }}
                     onKeyDown={(e) => {
                         if (e.key === "Enter") {
-                            // End of a scan or of typing: search now, pick nothing.
-                            // The text is selected so the next scan replaces it.
+                            // End of a scan (or of a code typed + Enter): search now;
+                            // a single exact match opens the quantity popup. The text
+                            // is selected so the next scan replaces it.
                             e.preventDefault();
-                            runSearch(e.currentTarget.value);
+                            runSearch(e.currentTarget.value, true);
                             e.currentTarget.select();
                         } else if (e.key === "Escape") {
                             e.preventDefault();
@@ -468,7 +484,11 @@ const InventairePage: React.FC = () => {
 
     useEffect(() => {
         if (qteModal) {
-            const t = setTimeout(() => qteInputRef.current?.focus(), 150);
+            // Select the "1" so the typed quantity replaces it.
+            const t = setTimeout(() => {
+                qteInputRef.current?.focus();
+                qteInputRef.current?.select();
+            }, 150);
             return () => clearTimeout(t);
         }
     }, [qteModal]);
@@ -487,6 +507,13 @@ const InventairePage: React.FC = () => {
         const pua_ttc = Number(pendingArticle.pua_ttc) || 0;
         const tva = Number(pendingArticle.tva) || 0;
         const qty = Math.max(0, Math.round(Number(pendingQte) || 0));
+        // Now that a scan opens this popup, the next scan can land in the quantity.
+        if (qty > 99999) {
+            toast.error("Quantité trop grande : un code-barres a sans doute été scanné dans la quantité.");
+            setPendingQte(1);
+            setTimeout(() => qteInputRef.current?.select(), 0);
+            return;
+        }
         const newLine: LineRow = {
             key: nextKey,
             article_id: pendingArticle.id,

@@ -1505,8 +1505,10 @@ body {
   transform-origin: 0 0;
 }
 
-/* MAIN CONTAINER: the barcode and the text lines sit in the middle of the
-   label, vertically and horizontally (no shift, not turned). */
+/* MAIN CONTAINER: the barcode and the text lines, centred horizontally.
+   The TE210 prints the page about 2.2 mm lower than the label, which cut the
+   PRIX line, so the content is raised as far as the page allows: the bars
+   start just under the page top, and the preview looks higher than centred. */
 .container {
   width: 42mm; /* slightly smaller than paper */
   height: 20mm;
@@ -1514,6 +1516,7 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  transform: translateY(-1.9mm);
 }
 
 /* BARCODE - HAUTEUR AUGMENTÉE POUR UN ASPECT PLUS GRAND */
