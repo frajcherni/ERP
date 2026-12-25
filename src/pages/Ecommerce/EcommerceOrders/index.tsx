@@ -1494,35 +1494,26 @@ body {
 }
 
 /* The design below is drawn at 44 × 22 mm and scaled to 40 × 20 mm (40 / 44),
-   so the label keeps exactly the look it had on the old roll.
-   It is also printed upside down (turned 180°). The TE210 prints the whole page
-   ≈ 2.2 mm towards the PRIX side (photos of 2026-12-24), so the page edge on the
-   barcode side stayed 2 mm inside the label and the barcode could not go higher.
-   Turned, the barcode is on the side where the page runs past the label edge. */
+   so the label keeps exactly the look it had on the old roll. */
 .sheet {
   width: 44mm;
   height: 22mm;
   display: flex;
   justify-content: center; /* horizontal center */
   align-items: center; /* vertical center */
-  /* scale to 40 × 20, turn 180°, then move it back onto the page */
-  transform: translate(40mm, 20mm) rotate(180deg) scale(0.90909);
+  transform: scale(0.90909);
   transform-origin: 0 0;
 }
 
-/* MAIN CONTAINER */
+/* MAIN CONTAINER: the barcode and the text lines sit in the middle of the
+   label, vertically and horizontally (no shift, not turned). */
 .container {
   width: 42mm; /* slightly smaller than paper */
   height: 20mm;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
-
-  /* Top of the bars ≈ 3.2 mm from the page edge. The printer pushes that edge
-     ≈ 2.2 mm past the label, so the barcode prints ≈ 1 mm from the label edge.
-     X is +0.2 because the sheet is turned: the print still moves 0.2 mm left. */
-  transform: translate(0.2mm, 1.5mm);
+  justify-content: center;
 }
 
 /* BARCODE - HAUTEUR AUGMENTÉE POUR UN ASPECT PLUS GRAND */
