@@ -1,4 +1,5 @@
 import React, {
+    memo,
     useEffect,
     useState,
     useMemo,
@@ -40,7 +41,7 @@ import * as Yup from "yup";
 import { useFormik } from "formik";
 
 import { fetchInventaires, fetchInventairesPaginated, fetchNextInventaireNumber, createInventaire, updateInventaire, deleteInventaire, fetchDepots, Inventaire } from "./InventaireServices";
-import { searchArticles, fetchArticles } from "../../../Components/Article/ArticleServices";
+import { searchArticles } from "../../../Components/Article/ArticleServices";
 import { Article } from "../../../Components/Article/Interfaces";
 import InventairePdfModal from "./InventairePdfModal";
 
@@ -67,6 +68,305 @@ interface LineRow {
     total_ttc: number;
 }
 
+// ─── Article search (scan bar) ────────────────────────────────────────────────
+const SEARCH_LIMIT = 20;
+const SEARCH_DELAY_MS = 300;
+
+/** Every barcode of an article: code_barre plus code_barres (stored as "{a,b}"). */
+const barcodesOf = (art: Article): string[] => {
+    const codes = [art.code_barre, ...(Array.isArray(art.code_barres) ? art.code_barres : [])]
+        .map((c) => String(c ?? "").replace(/[{}]/g, "").trim())
+        .filter(Boolean);
+    return Array.from(new Set(codes));
+};
+
+interface ArticleScanSearchProps {
+    inputRef: React.RefObject<HTMLInputElement>;
+    onPick: (art: Article) => void;
+}
+
+/**
+ * Uses the same server search as the other screens (the scanned barcode or the
+ * exact reference comes first). It never picks an article by itself: the user
+ * clicks the right one. Its state lives here, so typing or scanning does not
+ * re-render the inventaire lines.
+ */
+const ArticleScanSearch = memo(function ArticleScanSearch({ inputRef, onPick }: ArticleScanSearchProps) {
+    const [query, setQuery] = useState("");
+    const [results, setResults] = useState<Article[]>([]);
+    const [total, setTotal] = useState(0);
+    const [searchedFor, setSearchedFor] = useState(""); // the query the results answer
+    const [searching, setSearching] = useState(false);
+    const [failed, setFailed] = useState(false);
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastRequest = useRef(0);
+
+    const cancelPending = () => {
+        if (timerRef.current) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
+        }
+    };
+
+    const clear = () => {
+        cancelPending();
+        lastRequest.current++; // an answer still on its way is ignored
+        setQuery("");
+        setResults([]);
+        setTotal(0);
+        setSearchedFor("");
+        setSearching(false);
+        setFailed(false);
+    };
+
+    const runSearch = async (raw: string) => {
+        cancelPending();
+        const q = raw.trim();
+        if (!q) {
+            clear();
+            return;
+        }
+        const request = ++lastRequest.current;
+        setSearching(true);
+        try {
+            const res = await searchArticles({ query: q, page: 1, limit: SEARCH_LIMIT });
+            if (request !== lastRequest.current) return; // answer to an older query
+            setResults(res.articles || []);
+            setTotal(res.total || 0);
+            setFailed(false);
+            setSearchedFor(q);
+        } catch {
+            if (request !== lastRequest.current) return;
+            setResults([]);
+            setTotal(0);
+            setFailed(true);
+            setSearchedFor(q);
+        } finally {
+            if (request === lastRequest.current) setSearching(false);
+        }
+    };
+
+    useEffect(() => () => {
+        if (timerRef.current) clearTimeout(timerRef.current);
+    }, []);
+
+    const pick = (art: Article) => {
+        clear();
+        onPick(art);
+    };
+
+    const searchedLower = searchedFor.toLowerCase();
+    const noResult = !searching && !failed && searchedFor !== "" && searchedFor === query.trim() && results.length === 0;
+
+    return (
+        <div className="mb-3">
+            <Label className="fw-bold fs-6 d-flex align-items-center gap-2">
+                <i className="ri-barcode-line text-info fs-5" />
+                Scanner ou saisir une référence
+            </Label>
+            <InputGroup>
+                <InputGroupText className="bg-info bg-opacity-10 border-info">
+                    <i className="ri-barcode-line text-info fs-5" />
+                </InputGroupText>
+                <Input
+                    innerRef={inputRef}
+                    placeholder="Référence, désignation ou code barre..."
+                    value={query}
+                    onChange={(e) => {
+                        const value = e.target.value;
+                        setQuery(value);
+                        cancelPending();
+                        timerRef.current = setTimeout(() => runSearch(value), SEARCH_DELAY_MS);
+                    }}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                            // End of a scan or of typing: search now, pick nothing.
+                            // The text is selected so the next scan replaces it.
+                            e.preventDefault();
+                            runSearch(e.currentTarget.value);
+                            e.currentTarget.select();
+                        } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            clear();
+                        }
+                    }}
+                    className="border-info"
+                    autoComplete="off"
+                />
+                {searching && (
+                    <InputGroupText><Spinner size="sm" /></InputGroupText>
+                )}
+            </InputGroup>
+
+            {failed && (
+                <div className="small text-danger mt-1">
+                    <i className="ri-error-warning-line me-1" />
+                    Recherche impossible, vérifiez la connexion puis réessayez.
+                </div>
+            )}
+            {noResult && (
+                <div className="small text-muted mt-1">
+                    <i className="ri-search-line me-1" />
+                    Aucun article trouvé pour « {searchedFor} »
+                </div>
+            )}
+
+            {results.length > 0 && (
+                <div className="border rounded shadow-sm mt-1" style={{ maxHeight: 280, overflowY: "auto", position: "relative", zIndex: 1050, background: "#fff" }}>
+                    <Table hover size="sm" className="align-middle mb-0">
+                        <thead className="table-light sticky-top">
+                            <tr>
+                                <th>Référence</th>
+                                <th>Désignation</th>
+                                <th>Code barre</th>
+                                <th className="text-end">PU HT</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {results.map((art) => {
+                                const codes = barcodesOf(art);
+                                const scannedCode = codes.find((c) => c.toLowerCase() === searchedLower);
+                                const exactRef = (art.reference || "").trim().toLowerCase() === searchedLower;
+                                return (
+                                    <tr
+                                        key={art.id}
+                                        style={{ cursor: "pointer" }}
+                                        className={scannedCode || exactRef ? "table-success" : undefined}
+                                        onClick={() => pick(art)}
+                                    >
+                                        <td><Badge color="light" className="text-dark">{art.reference}</Badge></td>
+                                        <td className="fw-medium">{art.designation || art.nom}</td>
+                                        <td className="small">
+                                            {scannedCode ? (
+                                                <span className="fw-bold text-success">
+                                                    <i className="ri-checkbox-circle-fill me-1" />{scannedCode}
+                                                </span>
+                                            ) : (
+                                                <span className="text-muted">
+                                                    {codes.length > 0
+                                                        ? codes.slice(0, 2).join(", ") + (codes.length > 2 ? ` +${codes.length - 2}` : "")
+                                                        : "-"}
+                                                </span>
+                                            )}
+                                        </td>
+                                        <td className="text-end">{(Number(art.pua_ht) || 0).toFixed(3)}</td>
+                                        <td>
+                                            <Button color="primary" size="sm" title="Ajouter" onClick={(e) => { e.stopPropagation(); pick(art); }}>
+                                                <i className="ri-add-line" />
+                                            </Button>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </Table>
+                    {total > results.length && (
+                        <div className="small text-muted px-2 py-1 border-top">
+                            {results.length} premiers résultats sur {total} : précisez la recherche.
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+});
+
+// ─── Scanned lines (memoised: an inventaire can have 2 000+ lines) ────────────
+interface LineRowViewProps {
+    line: LineRow;
+    num: number;
+    onQteChange: (key: number, qte: number) => void;
+    onRemove: (key: number) => void;
+}
+
+const LineRowView = memo(function LineRowView({ line, num, onQteChange, onRemove }: LineRowViewProps) {
+    return (
+        <tr>
+            <td className="text-muted text-center">{num}</td>
+            <td className="fw-medium">{line.designation}</td>
+            <td><Badge color="light" className="text-dark">{line.reference || "-"}</Badge></td>
+            <td>
+                <Input
+                    type="number"
+                    bsSize="sm"
+                    min={0}
+                    step={1}
+                    value={line.qte}
+                    onChange={(e) => onQteChange(line.key, Number(e.target.value))}
+                    className={line.qte > 0 ? "border-success" : ""}
+                    style={{ width: 80 }}
+                />
+            </td>
+            <td className="text-muted small">{line.pua_ht.toFixed(3)}</td>
+            <td className="text-info fw-medium small">{line.pua_ttc.toFixed(3)}</td>
+            <td className="text-center"><Badge color="secondary">{line.tva}%</Badge></td>
+            <td className="text-end fw-medium">{line.total_ht.toFixed(3)}</td>
+            <td className="text-end fw-bold text-success">{line.total_ttc.toFixed(3)}</td>
+            <td className="text-center">
+                <Button color="soft-danger" size="sm" onClick={() => onRemove(line.key)}>
+                    <i className="ri-delete-bin-line" />
+                </Button>
+            </td>
+        </tr>
+    );
+});
+
+interface LinesTableProps {
+    lines: LineRow[];
+    totals: { ht: number; ttc: number };
+    onQteChange: (key: number, qte: number) => void;
+    onRemove: (key: number) => void;
+}
+
+const LinesTable = memo(function LinesTable({ lines, totals, onQteChange, onRemove }: LinesTableProps) {
+    if (lines.length === 0) {
+        return (
+            <div className="text-center text-muted py-5 border rounded">
+                <i className="ri-barcode-line display-4 text-info opacity-50" />
+                <p className="mt-2 mb-0">Scannez ou saisissez une référence pour ajouter des articles</p>
+            </div>
+        );
+    }
+    return (
+        <Table bordered hover size="sm" className="align-middle mb-0">
+            <thead className="table-light sticky-top">
+                <tr>
+                    <th style={{ width: 40 }}>#</th>
+                    <th>Article</th>
+                    <th style={{ width: 120 }}>Réf.</th>
+                    <th style={{ width: 110 }}>Qté</th>
+                    <th style={{ width: 110 }}>PU HT</th>
+                    <th style={{ width: 110 }}>PU TTC</th>
+                    <th style={{ width: 55 }}>TVA%</th>
+                    <th style={{ width: 115 }}>Total HT</th>
+                    <th style={{ width: 115 }}>Total TTC</th>
+                    <th style={{ width: 50 }}></th>
+                </tr>
+            </thead>
+            <tbody>
+                {lines.map((line, idx) => (
+                    <LineRowView
+                        key={line.key}
+                        line={line}
+                        num={lines.length - idx}
+                        onQteChange={onQteChange}
+                        onRemove={onRemove}
+                    />
+                ))}
+            </tbody>
+            <tfoot className="table-light">
+                <tr>
+                    <td colSpan={7} className="text-end fw-bold">Totaux :</td>
+                    <td className="text-end fw-bold text-primary">{totals.ht.toFixed(3)} DT</td>
+                    <td className="text-end fw-bold text-success">{totals.ttc.toFixed(3)} DT</td>
+                    <td />
+                </tr>
+            </tfoot>
+        </Table>
+    );
+});
+
 // ─── Component ────────────────────────────────────────────────────────────────
 const InventairePage: React.FC = () => {
     // ── List state ────────────────────────────────────────────────────────────
@@ -88,30 +388,9 @@ const InventairePage: React.FC = () => {
     const [detailModal, setDetailModal] = useState(false);
     const [deleteModal, setDeleteModal] = useState(false);
     const [pdfModal, setPdfModal] = useState(false);
-    const [allArticles, setAllArticles] = useState<Article[]>([]);
-    const [loadingArticles, setLoadingArticles] = useState(false);
 
     const scanInputRef = useRef<HTMLInputElement>(null);
     const qteInputRef = useRef<HTMLInputElement>(null);
-    const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-    // Load articles on mount to have them ready for local search (barcode scanning)
-    useEffect(() => {
-        const load = async () => {
-            setLoadingArticles(true);
-            try {
-                const data = await fetchArticles();
-                setAllArticles(data);
-            } catch (err) {
-                console.error("Failed to load articles for search", err);
-            } finally {
-                setLoadingArticles(false);
-            }
-        };
-        // Defer loading to avoid blocking initial UI render
-        const timer = setTimeout(load, 500);
-        return () => clearTimeout(timer);
-    }, []);
 
     // ── Edit / selected ───────────────────────────────────────────────────────
     const [selected, setSelected] = useState<Inventaire | null>(null);
@@ -161,8 +440,6 @@ const InventairePage: React.FC = () => {
     }, [startDate, endDate, searchText, inventaires]);
 
     // ─── Scan State ───────────────────────────────────────────────────────────
-    const [scanQuery, setScanQuery] = useState("");
-    const [scanResults, setScanResults] = useState<Article[]>([]);
     const [qteModal, setQteModal] = useState(false);
     const [pendingArticle, setPendingArticle] = useState<Article | null>(null);
     const [pendingQte, setPendingQte] = useState<number>(1);
@@ -196,61 +473,12 @@ const InventairePage: React.FC = () => {
         }
     }, [qteModal]);
 
-    // ─── Article selected from results ────────────────────────────────────────
+    // ─── Article clicked in the search results ────────────────────────────────
     const pickArticle = useCallback((art: Article) => {
         setPendingArticle(art);
         setPendingQte(1);
-        setScanResults([]);
-        setScanQuery("");
         setQteModal(true);
     }, []);
-
-    // ─── Local scan search ────────────────────────────────────────────────────
-    const doSearch = useCallback((q: string) => {
-        const query = q.trim().toLowerCase();
-        if (!query) {
-            setScanResults([]);
-            return;
-        }
-
-        // Search in designation, reference, and barcode fields
-        const results = allArticles.filter((art) => {
-            const code_barre = (art.code_barre || "").toLowerCase();
-            const code_barre_1 = (art.code_barre_1 || "").toLowerCase();
-            const code_barre_2 = (art.code_barre_2 || "").toLowerCase();
-            const reference = (art.reference || "").toLowerCase();
-            const designation = (art.designation || art.nom || "").toLowerCase();
-
-            return (
-                code_barre.includes(query) ||
-                code_barre_1.includes(query) ||
-                code_barre_2.includes(query) ||
-                reference.includes(query) ||
-                designation.includes(query) ||
-                (art.code_barres && art.code_barres.some((cb: string) => cb.toLowerCase().includes(query)))
-            );
-        });
-
-        setScanResults(results);
-
-        // Check for EXACT match to auto-pick (ideal for scanners)
-        const exactMatch = results.find(art => {
-            const query = q.trim().toLowerCase();
-            const clean = (val: any) => String(val || "").replace(/[{}]/g, "").toLowerCase();
-
-            return (
-                clean(art.code_barre) === query ||
-                clean(art.code_barre_1) === query ||
-                clean(art.code_barre_2) === query ||
-                clean(art.reference) === query ||
-                (art.code_barres && art.code_barres.some((cb: string) => clean(cb) === query))
-            );
-        });
-
-        if (exactMatch && query.length >= 3) {
-            pickArticle(exactMatch);
-        }
-    }, [allArticles, pickArticle]);
 
     // ─── Confirm quantity and add line ────────────────────────────────────────
     const confirmAdd = () => {
@@ -276,12 +504,12 @@ const InventairePage: React.FC = () => {
         setQteModal(false);
         setPendingArticle(null);
         setPendingQte(1);
-        // Refocus scan bar
-        setTimeout(() => scanInputRef.current?.focus(), 100);
+        // The popup's onClosed puts the cursor back in the scan bar.
     };
 
     // ─── Update qte in existing line ──────────────────────────────────────────
-    const updateLineQte = (key: number, newQte: number) => {
+    // Stable callbacks, so the memoised lines table only redraws changed lines.
+    const updateLineQte = useCallback((key: number, newQte: number) => {
         setLines((prev) =>
             prev.map((l) => {
                 if (l.key !== key) return l;
@@ -289,9 +517,9 @@ const InventairePage: React.FC = () => {
                 return { ...l, qte: q, total_ht: q * l.pua_ht, total_ttc: q * l.pua_ttc };
             })
         );
-    };
+    }, []);
 
-    const removeLine = (key: number) => setLines((prev) => prev.filter((l) => l.key !== key));
+    const removeLine = useCallback((key: number) => setLines((prev) => prev.filter((l) => l.key !== key)), []);
 
     // ─── Totals ───────────────────────────────────────────────────────────────
     const grandTotals = useMemo(() => lines.reduce(
@@ -357,8 +585,6 @@ const InventairePage: React.FC = () => {
         setSelected(null);
         setLines([]);
         setNextKey(1);
-        setScanQuery("");
-        setScanResults([]);
         await loadDepots();
         try {
             const next = await fetchNextInventaireNumber();
@@ -371,9 +597,7 @@ const InventairePage: React.FC = () => {
     const openEdit = useCallback(async (inv: Inventaire) => {
         setIsEdit(true);
         setSelected(inv);
-        setScanQuery("");
-        setScanResults([]);
-        
+
         // Populate form fields
         validation.setValues({
             numero: inv.numero || "",
@@ -692,7 +916,7 @@ const InventairePage: React.FC = () => {
             ═══════════════════════════════════════════════════════════════ */}
             <Modal
                 isOpen={formModal}
-                toggle={() => { setFormModal(false); validation.resetForm(); setScanResults([]); setScanQuery(""); }}
+                toggle={() => { setFormModal(false); validation.resetForm(); }}
                 size="xl"
                 centered
                 scrollable
@@ -700,7 +924,7 @@ const InventairePage: React.FC = () => {
                 keyboard={false}
             >
                 <ModalHeader
-                    toggle={() => { setFormModal(false); validation.resetForm(); setScanResults([]); setScanQuery(""); }}
+                    toggle={() => { setFormModal(false); validation.resetForm(); }}
                     className="bg-light"
                 >
                     <span className="d-flex align-items-center gap-2">
@@ -786,87 +1010,7 @@ const InventairePage: React.FC = () => {
                     </Row>
 
                     {/* ── SCAN BAR — always visible, auto-focused ─────────────── */}
-                    <div className="mb-3">
-                        <Label className="fw-bold fs-6 d-flex align-items-center gap-2">
-                            <i className="ri-barcode-line text-info fs-5" />
-                            Scanner ou saisir une référence
-                        </Label>
-                        <InputGroup>
-                            <InputGroupText className="bg-info bg-opacity-10 border-info">
-                                <i className="ri-barcode-line text-info fs-5" />
-                            </InputGroupText>
-                            <Input
-                                innerRef={scanInputRef}
-                                placeholder="Référence, désignation ou code barre..."
-                                value={scanQuery}
-                                onChange={(e) => {
-                                    setScanQuery(e.target.value);
-                                    doSearch(e.target.value);
-                                }}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter") {
-                                        e.preventDefault();
-                                        if (scanResults.length === 1) {
-                                            pickArticle(scanResults[0]);
-                                        } else if (scanResults.length > 1) {
-                                            // Maybe pick the first one if it's an exact barcode match
-                                            const query = scanQuery.trim().toLowerCase();
-                                            const exactMatch = scanResults.find(art =>
-                                                (art.code_barre || "").toLowerCase() === query ||
-                                                (art.code_barre_1 || "").toLowerCase() === query ||
-                                                (art.code_barre_2 || "").toLowerCase() === query ||
-                                                (art.reference || "").toLowerCase() === query
-                                            );
-                                            if (exactMatch) {
-                                                pickArticle(exactMatch);
-                                            }
-                                        }
-                                    }
-                                }}
-                                className="border-info"
-                                autoComplete="off"
-                            />
-                            {loadingArticles && (
-                                <InputGroupText><Spinner size="sm" /></InputGroupText>
-                            )}
-                        </InputGroup>
-
-                        {/* Dropdown results */}
-                        {scanResults.length > 0 && (
-                            <div className="border rounded shadow-sm mt-1" style={{ maxHeight: 240, overflowY: "auto", position: "relative", zIndex: 1050, background: "#fff" }}>
-                                <Table hover size="sm" className="align-middle mb-0">
-                                    <thead className="table-light sticky-top">
-                                        <tr>
-                                            <th>Référence</th>
-                                            <th>Désignation</th>
-                                            <th>Code Barre</th>
-                                            <th className="text-end">PU HT</th>
-                                            <th></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {scanResults.map((art) => (
-                                            <tr
-                                                key={art.id}
-                                                style={{ cursor: "pointer" }}
-                                                onClick={() => pickArticle(art)}
-                                            >
-                                                <td><Badge color="light" className="text-dark">{art.reference}</Badge></td>
-                                                <td className="fw-medium">{art.designation || art.nom}</td>
-                                                <td className="text-muted small">{art.code_barre || "-"}</td>
-                                                <td className="text-end">{(Number(art.pua_ht) || 0).toFixed(3)}</td>
-                                                <td>
-                                                    <Button color="primary" size="sm" onClick={(e) => { e.stopPropagation(); pickArticle(art); }}>
-                                                        <i className="ri-add-line" />
-                                                    </Button>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </Table>
-                            </div>
-                        )}
-                    </div>
+                    <ArticleScanSearch inputRef={scanInputRef} onPick={pickArticle} />
 
                     {/* ── Articles Table ──────────────────────────────────────── */}
                     <div className="d-flex justify-content-between align-items-center mb-2">
@@ -883,68 +1027,7 @@ const InventairePage: React.FC = () => {
                     </div>
 
                     <div className="table-responsive" style={{ maxHeight: 500, overflowY: "auto" }}>
-                        {lines.length === 0 ? (
-                            <div className="text-center text-muted py-5 border rounded">
-                                <i className="ri-barcode-line display-4 text-info opacity-50" />
-                                <p className="mt-2 mb-0">Scannez ou saisissez une référence pour ajouter des articles</p>
-                            </div>
-                        ) : (
-                            <Table bordered hover size="sm" className="align-middle mb-0">
-                                <thead className="table-light sticky-top">
-                                    <tr>
-                                        <th style={{ width: 40 }}>#</th>
-                                        <th>Article</th>
-                                        <th style={{ width: 120 }}>Réf.</th>
-                                        <th style={{ width: 110 }}>Qté</th>
-                                        <th style={{ width: 110 }}>PU HT</th>
-                                        <th style={{ width: 110 }}>PU TTC</th>
-                                        <th style={{ width: 55 }}>TVA%</th>
-                                        <th style={{ width: 115 }}>Total HT</th>
-                                        <th style={{ width: 115 }}>Total TTC</th>
-                                        <th style={{ width: 50 }}></th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {lines.map((line, idx) => (
-                                        <tr key={line.key}>
-                                            <td className="text-muted text-center">{lines.length - idx}</td>
-                                            <td className="fw-medium">{line.designation}</td>
-                                            <td><Badge color="light" className="text-dark">{line.reference || "-"}</Badge></td>
-                                            <td>
-                                                <Input
-                                                    type="number"
-                                                    bsSize="sm"
-                                                    min={0}
-                                                    step={1}
-                                                    value={line.qte}
-                                                    onChange={(e) => updateLineQte(line.key, Number(e.target.value))}
-                                                    className={line.qte > 0 ? "border-success" : ""}
-                                                    style={{ width: 80 }}
-                                                />
-                                            </td>
-                                            <td className="text-muted small">{line.pua_ht.toFixed(3)}</td>
-                                            <td className="text-info fw-medium small">{line.pua_ttc.toFixed(3)}</td>
-                                            <td className="text-center"><Badge color="secondary">{line.tva}%</Badge></td>
-                                            <td className="text-end fw-medium">{line.total_ht.toFixed(3)}</td>
-                                            <td className="text-end fw-bold text-success">{line.total_ttc.toFixed(3)}</td>
-                                            <td className="text-center">
-                                                <Button color="soft-danger" size="sm" onClick={() => removeLine(line.key)}>
-                                                    <i className="ri-delete-bin-line" />
-                                                </Button>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                                <tfoot className="table-light">
-                                    <tr>
-                                        <td colSpan={7} className="text-end fw-bold">Totaux :</td>
-                                        <td className="text-end fw-bold text-primary">{grandTotals.ht.toFixed(3)} DT</td>
-                                        <td className="text-end fw-bold text-success">{grandTotals.ttc.toFixed(3)} DT</td>
-                                        <td />
-                                    </tr>
-                                </tfoot>
-                            </Table>
-                        )}
+                        <LinesTable lines={lines} totals={grandTotals} onQteChange={updateLineQte} onRemove={removeLine} />
                     </div>
                 </ModalBody>
 
@@ -952,7 +1035,7 @@ const InventairePage: React.FC = () => {
                     <Button
                         type="button"
                         color="light"
-                        onClick={() => { setFormModal(false); validation.resetForm(); setScanResults([]); setScanQuery(""); }}
+                        onClick={() => { setFormModal(false); validation.resetForm(); }}
                         disabled={submitting}
                     >
                         <i className="ri-close-line me-1" />Annuler
@@ -975,8 +1058,17 @@ const InventairePage: React.FC = () => {
             {/* ═══════════════════════════════════════════════════════════════
             QTE CONFIRMATION MINI-MODAL
             ═══════════════════════════════════════════════════════════════ */}
-            <Modal isOpen={qteModal} toggle={() => { setQteModal(false); setTimeout(() => scanInputRef.current?.focus(), 100); }} size="sm" centered>
-                <ModalHeader toggle={() => { setQteModal(false); setTimeout(() => scanInputRef.current?.focus(), 100); }} className="bg-light">
+            {/* Articles are now picked with the mouse: on close, focus goes back
+                to the scan bar (not to the clicked line) so the next scan works. */}
+            <Modal
+                isOpen={qteModal}
+                toggle={() => setQteModal(false)}
+                returnFocusAfterClose={false}
+                onClosed={() => scanInputRef.current?.focus()}
+                size="sm"
+                centered
+            >
+                <ModalHeader toggle={() => setQteModal(false)} className="bg-light">
                     <i className="ri-stack-line me-2 text-primary" />Quantité
                 </ModalHeader>
                 <ModalBody>
@@ -1002,7 +1094,7 @@ const InventairePage: React.FC = () => {
                     )}
                 </ModalBody>
                 <ModalFooter>
-                    <Button color="light" size="sm" onClick={() => { setQteModal(false); setTimeout(() => scanInputRef.current?.focus(), 100); }}>
+                    <Button color="light" size="sm" onClick={() => setQteModal(false)}>
                         Annuler
                     </Button>
                     <Button color="primary" className="w-100" onClick={confirmAdd}>
